@@ -45,6 +45,7 @@ builder.Services.AddScoped<IPasswordHasher<AppUser>, PasswordHasher<AppUser>>();
 builder.Services.AddScoped<IJwtTokenService, JwtTokenService>();
 builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<ITaskService, TaskService>();
+builder.Services.AddScoped<IAdminService, AdminService>();
 
 builder.Services
     .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
@@ -68,16 +69,44 @@ builder.Services
             RoleClaimType = ApiConstants.CLAIM_ROLE
         };
         options.Events = new JwtBearerEvents
+{
+    OnTokenValidated = async context =>
+    {
+        var userIdValue = context.Principal?.FindFirst(ApiConstants.CLAIM_USER_ID)?.Value;
+        if (!int.TryParse(userIdValue, out var userId))
         {
-            OnChallenge = async context =>
-            {
-                context.HandleResponse();
-                await ErrorResponseWriter.WriteAsync(context.HttpContext, 401, "UNAUTHORIZED",
-                    "You are not logged in or the token is invalid.");
-            },
-            OnForbidden = context => ErrorResponseWriter.WriteAsync(context.HttpContext, 403, "FORBIDDEN",
-                "You do not have permission to access this resource.")
-        };
+            context.Fail("INVALID_TOKEN");
+            return;
+        }
+
+        var dbContext = context.HttpContext.RequestServices.GetRequiredService<AppDbContext>();
+        var user = await dbContext.Users
+            .AsNoTracking()
+            .Where(u => u.Id == userId && u.DeleteFlag == ApiConstants.DEFAULT_DELETE_FLG)
+            .Select(u => new { u.IsLocked })
+            .FirstOrDefaultAsync();
+
+        if (user == null)
+        {
+            context.Fail("INVALID_TOKEN");
+        }
+        else if (user.IsLocked)
+        {
+            context.Fail("ACCOUNT_LOCKED");
+        }
+    },
+    OnChallenge = async context =>
+    {
+        context.HandleResponse();
+
+        var locked = context.AuthenticateFailure?.Message == "ACCOUNT_LOCKED";
+        await ErrorResponseWriter.WriteAsync(context.HttpContext, 401,
+            locked ? "ACCOUNT_LOCKED" : "UNAUTHORIZED",
+            locked ? "Your account is locked." : "You are not logged in or the token is invalid.");
+    },
+    OnForbidden = context => ErrorResponseWriter.WriteAsync(context.HttpContext, 403, "FORBIDDEN",
+        "You do not have permission to access this resource.")
+};
     });
 builder.Services.AddAuthorization();
 

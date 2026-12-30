@@ -8,6 +8,12 @@ namespace TodoList.Web.Api
     [Authorize]
     public class TasksController(ITaskService taskService) : BaseApiController
     {
+        [HttpGet("overdue")]
+        public async Task<IActionResult> GetOverdue()
+        {
+            var result = await taskService.GetOverdueAsync(GetUserId());
+            return Ok(result);
+        }
         [HttpDelete("{id:int}")]
         public async Task<IActionResult> Delete(int id)
         {

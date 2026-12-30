@@ -102,60 +102,75 @@ namespace TodoList.Infrastructure.Services
         }
 
         public async Task<TaskResponse> UpdateAsync(int userId, int id, UpdateTaskRequest request)
-{
-    var task = await GetOwnedTaskAsync(userId, id).ConfigureAwait(false);
+        {
+            var task = await GetOwnedTaskAsync(userId, id).ConfigureAwait(false);
 
-    if (task.RecordVersion != request.RecordVersion)
-    {
-        throw VersionConflict();
-    }
+            if (task.RecordVersion != request.RecordVersion)
+            {
+                throw VersionConflict();
+            }
 
-    var dueDateChanged = request.DueDate?.Date != task.DueDate?.Date;
-    if (dueDateChanged && request.DueDate.HasValue && request.DueDate.Value.Date < DateTime.Today)
-    {
-        throw ValidationError("DueDate", "DueDate must not be in the past.");
-    }
+            var dueDateChanged = request.DueDate?.Date != task.DueDate?.Date;
+            if (dueDateChanged && request.DueDate.HasValue && request.DueDate.Value.Date < DateTime.Today)
+            {
+                throw ValidationError("DueDate", "DueDate must not be in the past.");
+            }
 
-    task.Title = request.Title.Trim();
-    task.Description = request.Description?.Trim();
-    task.Priority = request.Priority;
-    task.DueDate = request.DueDate;
-    task.UpdateId = userId.ToString();
+            task.Title = request.Title.Trim();
+            task.Description = request.Description?.Trim();
+            task.Priority = request.Priority;
+            task.DueDate = request.DueDate;
+            task.UpdateId = userId.ToString();
 
-    try
-    {
-        await dbContext.SaveChangesAsync().ConfigureAwait(false);
-    }
-    catch (DbUpdateConcurrencyException)
-    {
-        throw VersionConflict();
-    }
+            try
+            {
+                await dbContext.SaveChangesAsync().ConfigureAwait(false);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                throw VersionConflict();
+            }
 
-    return ToResponse(task);
-}
+            return ToResponse(task);
+        }
 
         public Task<TaskResponse> UpdateStatusAsync(int userId, int id, UpdateTaskStatusRequest request) =>
             throw new NotImplementedException();
 
         public async Task DeleteAsync(int userId, int id)
-{
-    var task = await GetOwnedTaskAsync(userId, id).ConfigureAwait(false);
+        {
+            var task = await GetOwnedTaskAsync(userId, id).ConfigureAwait(false);
 
-    task.DeleteFlag = ApiConstants.DELETED_FLG;
-    task.UpdateId = userId.ToString();
+            task.DeleteFlag = ApiConstants.DELETED_FLG;
+            task.UpdateId = userId.ToString();
 
-    try
-    {
-        await dbContext.SaveChangesAsync().ConfigureAwait(false);
-    }
-    catch (DbUpdateConcurrencyException)
-    {
-        throw VersionConflict();
-    }
-}
+            try
+            {
+                await dbContext.SaveChangesAsync().ConfigureAwait(false);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                throw VersionConflict();
+            }
+        }
 
-        public Task<List<TaskResponse>> GetOverdueAsync(int userId) =>
-            throw new NotImplementedException();
+        public async Task<List<TaskResponse>> GetOverdueAsync(int userId)
+        {
+            var today = DateTime.Today;
+
+            var tasks = await dbContext.TodoTasks
+                .AsNoTracking()
+                .Where(t => t.UserId == userId
+                            && t.DueDate != null
+                            && t.DueDate < today
+                            && t.Status != TodoStatus.Done)
+                .OrderBy(t => t.DueDate)
+                .ThenBy(t => t.Id)
+                .ToListAsync()
+                .ConfigureAwait(false);
+
+            return tasks.Select(ToResponse).ToList();
+        }
 
         private async Task<TodoTask> GetOwnedTaskAsync(int userId, int id)
         {
